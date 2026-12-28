@@ -21,7 +21,7 @@ return [
         'timeout'  => 25,
         'usuario'  => 'Mechanical1',
         'password' => 'G7#xk9!Lmp2$VrN3',
-        'mode'     => 'production', //testing o production
+        'mode'     => 'testing', //testing o production
         'endpoints' => [
             'testing'    => 'https://postman-echo.com',
             'production' => 'https://smogsbackups.com/restService',

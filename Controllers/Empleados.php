@@ -84,28 +84,28 @@ class Empleados extends Controller
             }
 
             // PROCESAR FOTO
-$fotoRuta = null;
-if (isset($_FILES['photo']) && $_FILES['photo']['error'] === UPLOAD_ERR_OK) {
-    $ext        = pathinfo($_FILES['photo']['name'], PATHINFO_EXTENSION);
-    $nombreFoto = 'empleado_' . uniqid() . '.' . $ext;
+            $fotoRuta = null;
+            if (isset($_FILES['photo']) && $_FILES['photo']['error'] === UPLOAD_ERR_OK) {
+                $ext        = pathinfo($_FILES['photo']['name'], PATHINFO_EXTENSION);
+                $nombreFoto = 'empleado_' . uniqid() . '.' . $ext;
 
-    $uploadDirRel = 'assets/empleados/fotografia/';      // lo que se guarda en BD
-    $uploadDirFis = BASE_PATH . $uploadDirRel;           // carpeta física
+                $uploadDirRel = 'assets/empleados/fotografia/';      // lo que se guarda en BD
+                $uploadDirFis = BASE_PATH . $uploadDirRel;           // carpeta física
 
-    if (!is_dir($uploadDirFis)) {
-        mkdir($uploadDirFis, 0755, true);
-    }
+                if (!is_dir($uploadDirFis)) {
+                    mkdir($uploadDirFis, 0755, true);
+                }
 
-    $destinoRel = $uploadDirRel . $nombreFoto;           // "assets/empleados/fotografia/xxx.png"
-    $destinoFis = BASE_PATH . $destinoRel;               // físico
+                $destinoRel = $uploadDirRel . $nombreFoto;           // "assets/empleados/fotografia/xxx.png"
+                $destinoFis = BASE_PATH . $destinoRel;               // físico
 
-    if (move_uploaded_file($_FILES['photo']['tmp_name'], $destinoFis)) {
-        $fotoRuta = $destinoRel;                         // EN BD guardas SOLO la relativa
-    } else {
-        echo json_encode(['msg' => 'Error al subir la fotografía', 'icono' => 'error']);
-        return;
-    }
-}
+                if (move_uploaded_file($_FILES['photo']['tmp_name'], $destinoFis)) {
+                    $fotoRuta = $destinoRel;                         // EN BD guardas SOLO la relativa
+                } else {
+                    echo json_encode(['msg' => 'Error al subir la fotografía', 'icono' => 'error']);
+                    return;
+                }
+            }
 
             // REGISTRO FINAL
             $registro = [
@@ -179,37 +179,37 @@ if (isset($_FILES['photo']) && $_FILES['photo']['error'] === UPLOAD_ERR_OK) {
             }
 
             // PROCESAR FOTO
-$fotoRuta = $_POST['foto_actual'];   // relativa que viene de BD
+            $fotoRuta = $_POST['foto_actual'];   // relativa que viene de BD
 
-if (isset($_FILES['photo']) && $_FILES['photo']['error'] === UPLOAD_ERR_OK) {
-    $ext        = pathinfo($_FILES['photo']['name'], PATHINFO_EXTENSION);
-    $nombreFoto = 'empleado_' . uniqid() . '.' . $ext;
+            if (isset($_FILES['photo']) && $_FILES['photo']['error'] === UPLOAD_ERR_OK) {
+                $ext        = pathinfo($_FILES['photo']['name'], PATHINFO_EXTENSION);
+                $nombreFoto = 'empleado_' . uniqid() . '.' . $ext;
 
-    $uploadDirRel = 'assets/empleados/fotografia/';
-    $uploadDirFis = BASE_PATH . $uploadDirRel;
+                $uploadDirRel = 'assets/empleados/fotografia/';
+                $uploadDirFis = BASE_PATH . $uploadDirRel;
 
-    if (!is_dir($uploadDirFis)) {
-        mkdir($uploadDirFis, 0755, true);
-    }
+                if (!is_dir($uploadDirFis)) {
+                    mkdir($uploadDirFis, 0755, true);
+                }
 
-    $destinoRel = $uploadDirRel . $nombreFoto;
-    $destinoFis = BASE_PATH . $destinoRel;
+                $destinoRel = $uploadDirRel . $nombreFoto;
+                $destinoFis = BASE_PATH . $destinoRel;
 
-    if (move_uploaded_file($_FILES['photo']['tmp_name'], $destinoFis)) {
-        // borra la imagen anterior (ruta relativa)
-        if (!empty($_POST['foto_actual'])) {
-            $fotoAnteriorFis = BASE_PATH . $_POST['foto_actual'];
-            if (file_exists($fotoAnteriorFis)) {
-                unlink($fotoAnteriorFis);
+                if (move_uploaded_file($_FILES['photo']['tmp_name'], $destinoFis)) {
+                    // borra la imagen anterior (ruta relativa)
+                    if (!empty($_POST['foto_actual'])) {
+                        $fotoAnteriorFis = BASE_PATH . $_POST['foto_actual'];
+                        if (file_exists($fotoAnteriorFis)) {
+                            unlink($fotoAnteriorFis);
+                        }
+                    }
+
+                    $fotoRuta = $destinoRel; // guardamos la nueva ruta relativa
+                } else {
+                    echo json_encode(['msg' => 'Error al subir la nueva fotografía', 'icono' => 'error']);
+                    return;
+                }
             }
-        }
-
-        $fotoRuta = $destinoRel; // guardamos la nueva ruta relativa
-    } else {
-        echo json_encode(['msg' => 'Error al subir la nueva fotografía', 'icono' => 'error']);
-        return;
-    }
-}
 
 
             $registro = [
@@ -276,12 +276,12 @@ if (isset($_FILES['photo']) && $_FILES['photo']['error'] === UPLOAD_ERR_OK) {
 
             if ($res) {
                 // Eliminar físicamente la foto si existe
-            if (!empty($fotoRuta)) {
-                $fotoFis = BASE_PATH . $fotoRuta;
-                if (file_exists($fotoFis)) {
-                    unlink($fotoFis);
+                if (!empty($fotoRuta)) {
+                    $fotoFis = BASE_PATH . $fotoRuta;
+                    if (file_exists($fotoFis)) {
+                        unlink($fotoFis);
+                    }
                 }
-            }
 
                 echo json_encode(['msg' => 'Empleado eliminado correctamente', 'icono' => 'success']);
             } else {
@@ -337,46 +337,46 @@ if (isset($_FILES['photo']) && $_FILES['photo']['error'] === UPLOAD_ERR_OK) {
 
 
 
-public function generarCredencial($id)
-{
-    if (!is_numeric($id) || intval($id) <= 0) {
-        die("ID inválido");
-    }
+    public function generarCredencial($id)
+    {
+        if (!is_numeric($id) || intval($id) <= 0) {
+            die("ID inválido");
+        }
 
-    $empleado = $this->model->getEmpleado($id);
-    if (!$empleado) {
-        die("Empleado no encontrado");
-    }
+        $empleado = $this->model->getEmpleado($id);
+        if (!$empleado) {
+            die("Empleado no encontrado");
+        }
 
-    $empleado['nombre_completo'] = trim($empleado['first_name'] . ' ' . $empleado['last_name'] . ' ' . $empleado['second_last_name']);
-    $empleado['puesto'] = $this->model->getNombrePuesto($empleado['position_id']);
-    $empleado['departamento'] = $this->model->getNombreDepartamento($empleado['department_id']);
+        $empleado['nombre_completo'] = trim($empleado['first_name'] . ' ' . $empleado['last_name'] . ' ' . $empleado['second_last_name']);
+        $empleado['puesto'] = $this->model->getNombrePuesto($empleado['position_id']);
+        $empleado['departamento'] = $this->model->getNombreDepartamento($empleado['department_id']);
 
-    $rutaFolderRel = 'assets/empleados/credencial/';
-    $rutaFolderFis  = BASE_PATH . $rutaFolderRel;
-if (!is_dir($rutaFolderFis)) {
-    mkdir($rutaFolderFis, 0755, true);
-}
+        $rutaFolderRel = 'assets/empleados/credencial/';
+        $rutaFolderFis  = BASE_PATH . $rutaFolderRel;
+        if (!is_dir($rutaFolderFis)) {
+            mkdir($rutaFolderFis, 0755, true);
+        }
 
-$qrFilename     = 'qr_' . $empleado['employee_number'] . '.png';
-$qrRelativePath = $rutaFolderRel . $qrFilename;   // relativo
-$qrAbsolutePath = BASE_PATH . $qrRelativePath;    // físico
-$qrWebPath      = BASE_URL  . $qrRelativePath;    // URL
+        $qrFilename     = 'qr_' . $empleado['employee_number'] . '.png';
+        $qrRelativePath = $rutaFolderRel . $qrFilename;   // relativo
+        $qrAbsolutePath = BASE_PATH . $qrRelativePath;    // físico
+        $qrWebPath      = BASE_URL  . $qrRelativePath;    // URL
 
-    $contenidoQR = $empleado['employee_number'];
-    $optionsQR = new \chillerlan\QRCode\QROptions([
-        'outputType' => \chillerlan\QRCode\QRCode::OUTPUT_IMAGE_PNG,
-        'eccLevel' => \chillerlan\QRCode\QRCode::ECC_L
-    ]);
-    (new \chillerlan\QRCode\QRCode($optionsQR))->render($contenidoQR, $qrAbsolutePath);
+        $contenidoQR = $empleado['employee_number'];
+        $optionsQR = new \chillerlan\QRCode\QROptions([
+            'outputType' => \chillerlan\QRCode\QRCode::OUTPUT_IMAGE_PNG,
+            'eccLevel' => \chillerlan\QRCode\QRCode::ECC_L
+        ]);
+        (new \chillerlan\QRCode\QRCode($optionsQR))->render($contenidoQR, $qrAbsolutePath);
 
-   // $logoPath = BASE_URL . 'assets/images/4.png'; //logo de FABST
-    $logoPath = BASE_URL . 'assets/images/logcom1.png'; //logo de comercializadora
-    //$logoPath = BASE_URL . 'assets/images/logo.png'; //logo de FABST
-    $fotoWebPath = BASE_URL . $empleado['photo_path'];
-    //Conenido html para las credenciales
-    //Contenido html para las credenciales
-    $html = "
+        // $logoPath = BASE_URL . 'assets/images/4.png'; //logo de FABST
+        //$logoPath = BASE_URL . 'assets/images/logcom1.png'; //logo de comercializadora
+        $logoPath = BASE_URL . 'assets/images/logo.png'; //logo de FABST
+        $fotoWebPath = BASE_URL . $empleado['photo_path'];
+        //Conenido html para las credenciales
+        //Contenido html para las credenciales
+        $html = "
     <html lang='es'>
     <head>
         <meta charset='UTF-8'>
@@ -629,87 +629,87 @@ $qrWebPath      = BASE_URL  . $qrRelativePath;    // URL
             <div class='reverso'>
                 <div class='agujero'></div>
                 <div class='reverso-content'>
-                    <h4> U.S.A DIVISION</h4>
+                    <h4> DIVISION MÉXICO </h4>
                     <div class='qr'>
                         <img src='{$qrWebPath}' alt='Código QR del empleado'>
                     </div>
                     <div class='direccion'>
-                        Address: FRAY JUNIPERO SERRA 17607 <br>
-                        GARITA DE OTAY, TIJUANA B.C., CP. 22430
+                        Address: CAYETANO PEREZ 240  <br>
+                        RUIZ CORTINEZ, TIJUANA B.C., CP. 22350
                     </div>
                     <div class='rfc'>
-                        RFC: CPM161006P28
+                        RFC: MES2312294L3
                     </div>
                 </div>
             </div>
         </div>
     </body>
     </html>";
-    // Generar PDF con Dompdf
-    $options = new Dompdf\Options();
-    $options->set('isRemoteEnabled', true);
-    $options->set('isHtml5ParserEnabled', true);
-    $dompdf = new Dompdf\Dompdf($options);
-    $dompdf->loadHtml($html);
-    
-    $dompdf->setPaper('a4','landscape');
-    $dompdf->render();
+        // Generar PDF con Dompdf
+        $options = new Dompdf\Options();
+        $options->set('isRemoteEnabled', true);
+        $options->set('isHtml5ParserEnabled', true);
+        $dompdf = new Dompdf\Dompdf($options);
+        $dompdf->loadHtml($html);
 
-$pdfRelPath = $rutaFolderRel . 'credencial_' . $empleado['employee_number'] . '.pdf';
-$pdfFisPath = BASE_PATH . $pdfRelPath;
+        $dompdf->setPaper('a4', 'landscape');
+        $dompdf->render();
 
-file_put_contents($pdfFisPath, $dompdf->output());
+        $pdfRelPath = $rutaFolderRel . 'credencial_' . $empleado['employee_number'] . '.pdf';
+        $pdfFisPath = BASE_PATH . $pdfRelPath;
 
-if (file_exists($qrAbsolutePath)) {
-    unlink($qrAbsolutePath);
-}
+        file_put_contents($pdfFisPath, $dompdf->output());
 
-    $dompdf->stream('credencial_' . $empleado['employee_number'] . '.pdf', ['Attachment' => true]);
-    exit;
-}
-public function generarTodasCredenciales()
-{
-    require_once 'vendor/autoload.php';
+        if (file_exists($qrAbsolutePath)) {
+            unlink($qrAbsolutePath);
+        }
 
-    $empleados = $this->model->getEmpleados();
-    if (empty($empleados)) {
-        echo json_encode(['status' => 'error', 'msg' => 'No hay empleados']);
-        return;
+        $dompdf->stream('credencial_' . $empleado['employee_number'] . '.pdf', ['Attachment' => true]);
+        exit;
     }
+    public function generarTodasCredenciales()
+    {
+        require_once 'vendor/autoload.php';
 
-    $html = '';
-$rutaFolderRel = 'assets/empleados/credencial/';
-$rutaFolderFis  = BASE_PATH . $rutaFolderRel;
+        $empleados = $this->model->getEmpleados();
+        if (empty($empleados)) {
+            echo json_encode(['status' => 'error', 'msg' => 'No hay empleados']);
+            return;
+        }
 
-if (!is_dir($rutaFolderFis)) {
-    mkdir($rutaFolderFis, 0755, true);
-}
+        $html = '';
+        $rutaFolderRel = 'assets/empleados/credencial/';
+        $rutaFolderFis  = BASE_PATH . $rutaFolderRel;
 
-    foreach ($empleados as $empleado) {
-        // Asegurarse de que tenga los datos necesarios
-        $empleado['nombre_completo'] = trim($empleado['nombre_completo']);
-        
-        $fotoPath = !empty($empleado['photo_path']) ? $empleado['photo_path'] : 'assets/images/default.png';
+        if (!is_dir($rutaFolderFis)) {
+            mkdir($rutaFolderFis, 0755, true);
+        }
 
-        // Generar QR
-        $qrFilename = 'qr_' . $empleado['employee_number'] . '.png';
-$qrRelativePath = $rutaFolderRel . $qrFilename;  // relativo
-$qrAbsolutePath = BASE_PATH . $qrRelativePath;   // físico
-$qrWebPath      = BASE_URL  . $qrRelativePath;   // URL
+        foreach ($empleados as $empleado) {
+            // Asegurarse de que tenga los datos necesarios
+            $empleado['nombre_completo'] = trim($empleado['nombre_completo']);
 
-        $optionsQR = new \chillerlan\QRCode\QROptions([
-            'outputType' => \chillerlan\QRCode\QRCode::OUTPUT_IMAGE_PNG,
-            'eccLevel' => \chillerlan\QRCode\QRCode::ECC_L
-        ]);
-        (new \chillerlan\QRCode\QRCode($optionsQR))->render($empleado['employee_number'], $qrAbsolutePath);
+            $fotoPath = !empty($empleado['photo_path']) ? $empleado['photo_path'] : 'assets/images/default.png';
 
-        $fotoWebPath = BASE_URL . $fotoPath;
-        //$logoPath = BASE_URL . 'assets/images/4.png'; //logo de FABST
-        $logoPath = BASE_URL . 'assets/images/logo.png'; //Logo Mechanical
-        $fechaEmision = date('d/m/Y', strtotime($empleado['issue_date']));
+            // Generar QR
+            $qrFilename = 'qr_' . $empleado['employee_number'] . '.png';
+            $qrRelativePath = $rutaFolderRel . $qrFilename;  // relativo
+            $qrAbsolutePath = BASE_PATH . $qrRelativePath;   // físico
+            $qrWebPath      = BASE_URL  . $qrRelativePath;   // URL
 
-        // HTML por empleado - USANDO EL MISMO ESTILO QUE LA FUNCIÓN INDIVIDUAL
-        $html .= "
+            $optionsQR = new \chillerlan\QRCode\QROptions([
+                'outputType' => \chillerlan\QRCode\QRCode::OUTPUT_IMAGE_PNG,
+                'eccLevel' => \chillerlan\QRCode\QRCode::ECC_L
+            ]);
+            (new \chillerlan\QRCode\QRCode($optionsQR))->render($empleado['employee_number'], $qrAbsolutePath);
+
+            $fotoWebPath = BASE_URL . $fotoPath;
+            //$logoPath = BASE_URL . 'assets/images/4.png'; //logo de FABST
+            $logoPath = BASE_URL . 'assets/images/logo.png'; //Logo Mechanical
+            $fechaEmision = date('d/m/Y', strtotime($empleado['issue_date']));
+
+            // HTML por empleado - USANDO EL MISMO ESTILO QUE LA FUNCIÓN INDIVIDUAL
+            $html .= "
         <html lang='es'>
         <head>
             <meta charset='UTF-8'>
@@ -975,35 +975,30 @@ $qrWebPath      = BASE_URL  . $qrRelativePath;   // URL
         </body>
         </html>";
 
-        // Limpieza del QR al terminar el script
-        register_shutdown_function(function () use ($qrAbsolutePath) {
-            if (file_exists($qrAbsolutePath)) unlink($qrAbsolutePath);
-        });
+            // Limpieza del QR al terminar el script
+            register_shutdown_function(function () use ($qrAbsolutePath) {
+                if (file_exists($qrAbsolutePath)) unlink($qrAbsolutePath);
+            });
+        }
+
+        $options = new Dompdf\Options();
+        $options->set('isRemoteEnabled', true);
+        $options->set('isHtml5ParserEnabled', true);
+        $dompdf = new Dompdf\Dompdf($options);
+        $dompdf->loadHtml($html);
+        $dompdf->setPaper('a4', 'landscape');
+        $dompdf->render();
+
+        $filename      = 'credenciales_todas.pdf';
+        $outputRelPath = $rutaFolderRel . $filename;
+        $outputFisPath = BASE_PATH . $outputRelPath;
+
+        file_put_contents($outputFisPath, $dompdf->output());
+
+        echo json_encode([
+            'status' => 'success',
+            'url'    => BASE_URL . $outputRelPath  // URL pública
+        ]);
+        exit;
     }
-
-    $options = new Dompdf\Options();
-    $options->set('isRemoteEnabled', true);
-    $options->set('isHtml5ParserEnabled', true);
-    $dompdf = new Dompdf\Dompdf($options);
-    $dompdf->loadHtml($html);
-    $dompdf->setPaper('a4', 'landscape');
-    $dompdf->render();
-
-$filename      = 'credenciales_todas.pdf';
-$outputRelPath = $rutaFolderRel . $filename;
-$outputFisPath = BASE_PATH . $outputRelPath;
-
-file_put_contents($outputFisPath, $dompdf->output());
-
-echo json_encode([
-    'status' => 'success',
-    'url'    => BASE_URL . $outputRelPath  // URL pública
-]);
-exit;
 }
-
-
-
-
-}
-
