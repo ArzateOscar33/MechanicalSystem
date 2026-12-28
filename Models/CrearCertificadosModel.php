@@ -348,10 +348,91 @@ class CrearCertificadosModel extends Query
         return $this->select($sql);
     }
 
+    /**
+     * MS.01.1: candado consultivo por VIN. Se mantiene únicamente durante
+     * comprobación + reserva. La reserva persistente protege las fases HTTP.
+     * Conexión exclusiva del modelo; no usar desde una conexión distinta.
+     */
+    private function nombreBloqueoVin(string $vin): string
+    {
+        return 'ms01_' . substr(hash('sha256', DB . '|' . strtoupper(trim($vin))), 0, 56);
+    }
+
+    public function adquirirBloqueoVin(string $vin): bool
+    {
+        $stmt = $this->db->prepare("SELECT GET_LOCK(?, 3)");
+        $stmt->execute([$this->nombreBloqueoVin($vin)]);
+        return (int) $stmt->fetchColumn() === 1;
+    }
+
+    public function soltarBloqueoVin(string $vin): void
+    {
+        $stmt = $this->db->prepare("SELECT RELEASE_LOCK(?)");
+        $stmt->execute([$this->nombreBloqueoVin($vin)]);
+    }
+
+    // Estas lecturas lanzan excepciones si falla MySQL: no confundir error
+    // de BD con ausencia de registros y nunca proceder sin comprobación.
+    public function vinVigenteSeguro(string $vin, string $fecha): bool
+    {
+        $stmt = $this->db->prepare(
+            "SELECT cert_number FROM certificates WHERE vin = ? AND expires >= ? LIMIT 1"
+        );
+        $stmt->execute([$vin, $fecha]);
+        return $stmt->fetchColumn() !== false;
+    }
+
+    public function reservasActivasDelVin(string $vin): array
+    {
+        $stmt = $this->db->prepare(
+            "SELECT r.cert_number, r.preval_id, r.vin, r.reservado_por,
+                    r.status, p.created_by, p.vin AS preval_vin, p.datos_status, p.fotos_status, p.resultado
+             FROM certificados_reservados r
+             LEFT JOIN cert_prevalidaciones p ON p.id = r.preval_id
+             WHERE r.vin = ? AND r.status IN ('reservado', 'aprobado')
+             ORDER BY r.id DESC LIMIT 2"
+        );
+        $stmt->execute([$vin]);
+        return $stmt->fetchAll(PDO::FETCH_ASSOC);
+    }
+
+    public function reservaAprobadaDelUsuario(int $prevalId, int $usuario, string $vin)
+    {
+        $stmt = $this->db->prepare(
+            "SELECT r.cert_number, r.preval_id, r.vin, r.reservado_por, r.status,
+                    p.created_by, p.datos_status, p.fotos_status, p.resultado
+             FROM certificados_reservados r
+             INNER JOIN cert_prevalidaciones p ON p.id = r.preval_id
+             WHERE r.preval_id = ? AND r.reservado_por = ? AND p.created_by = ?
+               AND r.vin = ? AND p.vin = ?
+               AND r.status = 'aprobado' AND p.datos_status = 'success'
+             ORDER BY r.id DESC LIMIT 2"
+        );
+        $stmt->execute([$prevalId, $usuario, $usuario, $vin, $vin]);
+        $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        return count($rows) === 1 ? $rows[0] : false;
+    }
+
     public function reservarCertNumberParaPrevalidacion(int $preval_id, ?string $vin, int $id_usuario)
     {
         try {
             $this->db->beginTransaction();
+
+            // MS.01.1: bloquear la secuencia primero, antes del pool de folios.
+            // La transacción sigue siendo corta y no incluye API.
+            $sqlSec = "SELECT numero
+                   FROM secuencias_certificado
+                   WHERE certificado = ?
+                   LIMIT 1
+                   FOR UPDATE";
+            $stmtSec = $this->db->prepare($sqlSec);
+            $stmtSec->execute(['CERTIFICADO']);
+            $sec = $stmtSec->fetch(PDO::FETCH_ASSOC);
+
+            if (!$sec || !isset($sec['numero'])) {
+                $this->db->rollBack();
+                return false;
+            }
 
             // 1) Si el intento ya tiene folio activo, reutilizarlo
             $sqlExistente = "SELECT *
@@ -433,21 +514,7 @@ class CrearCertificadosModel extends Query
                 }
             }
 
-            // 3) Si no hay liberados, generar uno nuevo desde secuencia
-            $sqlSec = "SELECT numero
-                   FROM secuencias_certificado
-                   WHERE certificado = ?
-                   LIMIT 1
-                   FOR UPDATE";
-            $stmtSec = $this->db->prepare($sqlSec);
-            $stmtSec->execute(['CERTIFICADO']);
-            $sec = $stmtSec->fetch(PDO::FETCH_ASSOC);
-
-            if (!$sec || !isset($sec['numero'])) {
-                $this->db->rollBack();
-                return false;
-            }
-
+            // 3) No hay folios reutilizables: usar la secuencia ya bloqueada.
             $numeroActual = (int)$sec['numero'];
             $nuevoNumero  = $numeroActual + 1;
             $cert_number  = 'MEX-' . str_pad($nuevoNumero, 8, '0', STR_PAD_LEFT);

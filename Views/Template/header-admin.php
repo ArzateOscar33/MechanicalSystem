@@ -141,6 +141,7 @@
                         </a>
                         <ul>
                             <li><a href="<?php echo BASE_URL . 'Reportes'; ?>"><i class='fas fa-file-pdf  m-2'></i>Reporte Certificados</a></li>
+                            <li><a href="<?php echo BASE_URL . 'InformeSmog'; ?>"><i class='fas fa-file-pdf m-2'></i>Informe SMOG</a></li>
 
                         </ul>
                     </li>

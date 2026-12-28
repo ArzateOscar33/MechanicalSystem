@@ -37,6 +37,7 @@ document.addEventListener("DOMContentLoaded", function () {
   // ===== Estado del flujo =====
   // Controla en qué paso estamos para evitar doble envío
   let enviando = false;
+  let ms01PrevalId = null;
 
   // ===== Fecha mínima hoy =====
   const today = new Date();
@@ -123,6 +124,7 @@ document.addEventListener("DOMContentLoaded", function () {
    * - Crear Certificado: deshabilitado
    */
   function resetearEstadoBotones() {
+    ms01PrevalId = null;
     if (btnPrevalidarDatos) btnPrevalidarDatos.disabled = false;
     if (btnPrevalidarFotos) btnPrevalidarFotos.disabled = true;
     if (btnCrearCertificado) btnCrearCertificado.disabled = true;
@@ -587,6 +589,7 @@ document.addEventListener("DOMContentLoaded", function () {
       );
 
       const data = new FormData(frm);
+      data.delete("imagenes[]");
 
       ajaxPost(
         base_url + "CrearCertificados/prevalidarDatos",
@@ -606,19 +609,23 @@ document.addEventListener("DOMContentLoaded", function () {
           }
 
           if (res.icono === "success") {
-            alertas(res.msg, "success");
-
-            // ==========================================
-            // NUEVO: mostrar folio reservado real
-            // ==========================================
-            if (res.cert_number && numeroCertInput) {
-              numeroCertInput.value = res.cert_number;
+            if (!res.preval_id || !res.cert_number) {
+              alertas("Respuesta de prevalidación incompleta. Recarga la página.", "warning");
+              return;
             }
-
+            ms01PrevalId = String(res.preval_id);
+            alertas(res.msg, "success");
+            if (numeroCertInput) numeroCertInput.value = res.cert_number;
             bloquearCamposDatos();
-
             btnPrevalidarDatos.disabled = true;
-            btnPrevalidarFotos.disabled = false;
+            btnPrevalidarFotos.disabled = !!res.fotos_aprobadas;
+            btnCrearCertificado.disabled = !res.fotos_aprobadas;
+            if (res.fotos_aprobadas) {
+              getPhotoInputs().forEach((input) => {
+                input.style.pointerEvents = "none";
+                input.style.opacity = "0.6";
+              });
+            }
           } else {
             alertas(
               res.msg || "Error en la prevalidación de datos.",
@@ -637,6 +644,10 @@ document.addEventListener("DOMContentLoaded", function () {
     btnPrevalidarFotos.addEventListener("click", function () {
       if (enviando) return;
 
+      if (!ms01PrevalId) {
+        alertas("Prevalida los datos en esta pestaña antes de enviar fotos.", "warning");
+        return;
+      }
       if (!validarFotosApi()) return;
 
       enviando = true;
@@ -657,6 +668,7 @@ document.addEventListener("DOMContentLoaded", function () {
       });
       // VIN también lo necesita el servidor para llamar a Secomext
       data.append("vin", vinInput ? vinInput.value.trim() : "");
+      data.append("preval_id", ms01PrevalId);
 
       ajaxPost(
         base_url + "CrearCertificados/prevalidarFotos",
@@ -712,6 +724,10 @@ document.addEventListener("DOMContentLoaded", function () {
   if (btnCrearCertificado) {
     btnCrearCertificado.addEventListener("click", function () {
       if (enviando) return;
+      if (!ms01PrevalId) {
+        alertas("Recupera la prevalidación en esta pestaña.", "warning");
+        return;
+      }
 
       enviando = true;
       setBotonCargando(
@@ -721,12 +737,11 @@ document.addEventListener("DOMContentLoaded", function () {
         "Generando...",
       );
 
-      // Enviamos todos los datos del form (sin fotos, ya están en el servidor)
+      // Vincular el intento de la pestaña. No volver a subir fotos ni
+      // imprimir los datos privados del certificado en la consola.
       const data = new FormData(frm);
-      console.log("📤 Datos enviados al servidor:");
-      for (let [key, value] of data.entries()) {
-        console.log(`  ${key}:`, value);
-      }
+      data.delete("imagenes[]");
+      data.append("preval_id", ms01PrevalId);
 
       ajaxPost(base_url + "CrearCertificados/crear", data, function (res, err) {
         enviando = false;

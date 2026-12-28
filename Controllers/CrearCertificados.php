@@ -38,7 +38,8 @@ class CrearCertificados extends Controller
     // =========================================================
     public function index()
     {
-        unset($_SESSION['preval_id'], $_SESSION['preval_cert_number']);
+        unset($_SESSION['preval_id'], $_SESSION['preval_cert_number'], $_SESSION['preval_fotos']);
+        // MS.01.1: conservar ms01_intentos en sesión para reanudar tras recarga.
 
         // SOLO visual / preliminar
         $cert_number = $this->model->obtenerCertNumberPreliminar();
@@ -55,6 +56,157 @@ class CrearCertificados extends Controller
     // =========================================================
     // PASO 1 — PREVALIDAR DATOS
     // =========================================================
+    // MS.01.1: la huella evita reanudar un intento con otros datos y vincula
+    // el certificado final al mismo formulario. No se guarda el POST completo.
+    private function ms01HuellaFormulario(): string
+    {
+        $campos = [
+            'vin', 'placa', 'odometro', 'fecha', 'latitud', 'longitud',
+            'monitor_fallo_encendido', 'monitor_sistema_combustible',
+            'monitor_integral_catalizador', 'monitor_catalizador',
+            'monitor_sensor_c2', 'resultado_prueba', 'cliente_id', 'inspector',
+            'year', 'marca', 'modelo', 'fabricado_en', 'propietario',
+            'telefono', 'ebitn', 'direccion_existente', 'numero', 'calle',
+            'ciudad', 'estado', 'zip'
+        ];
+        $datos = [];
+        foreach ($campos as $campo) {
+            $valor = $_POST[$campo] ?? '';
+            if (!is_scalar($valor)) {
+                throw new InvalidArgumentException('Datos de formulario no válidos.');
+            }
+            $datos[$campo] = trim((string) $valor);
+        }
+        $datos['vin'] = strtoupper($datos['vin']);
+        return hash('sha256', json_encode($datos, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE));
+    }
+
+    private function ms01FotosDisponibles($fotos): bool
+    {
+        if (!is_array($fotos) || count($fotos) !== 8) {
+            return false;
+        }
+        foreach ($fotos as $ruta) {
+            if (!is_string($ruta) || !is_file($ruta) || !is_readable($ruta)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // El candado se libera antes de la petición SOAP, nunca se mantiene
+    // durante la transferencia. La reserva en BD permanece activa.
+    private function ms01IniciarIntento(string $vin, string $fecha, string $placa, int $usuario, string $huella): array
+    {
+        $bloqueado = false;
+        try {
+            $bloqueado = $this->model->adquirirBloqueoVin($vin);
+            if (!$bloqueado) {
+                return ['error' => 'Otro proceso está comprobando este VIN. Intenta en unos segundos.'];
+            }
+
+            if ($this->model->vinVigenteSeguro($vin, $fecha)) {
+                return ['error' => 'Ya existe un certificado vigente para este VIN.'];
+            }
+            $reservas = $this->model->reservasActivasDelVin($vin);
+
+            if (count($reservas) > 1) {
+                return ['error' => 'Existen varias reservas activas para este VIN. Solicita revisión al administrador.'];
+            }
+            if (count($reservas) === 1) {
+                $reserva = $reservas[0];
+                if ((int) $reserva['reservado_por'] !== $usuario) {
+                    return ['error' => 'Otro usuario está procesando este VIN. Espera a que finalice.'];
+                }
+
+                $intento = $_SESSION['ms01_intentos'][$vin] ?? null;
+                if (!is_array($intento) ||
+                    (int) ($intento['usuario'] ?? 0) !== $usuario ||
+                    (int) ($intento['id'] ?? 0) !== (int) $reserva['preval_id'] ||
+                    ($intento['folio'] ?? '') !== $reserva['cert_number'] ||
+                    (int) $reserva['created_by'] !== $usuario ||
+                    strtoupper((string) ($reserva['preval_vin'] ?? '')) !== $vin) {
+                    return ['error' => 'Tu VIN tiene una reserva activa de una sesión anterior. Solicita revisión al administrador antes de reintentar.'];
+                }
+                if (!empty($intento['fotos_revision'])) {
+                    return ['error' => 'El envío de fotografías quedó pendiente de revisión. No se reenviará automáticamente.'];
+                }
+                if (!hash_equals((string) ($intento['huella'] ?? ''), $huella)) {
+                    return ['error' => 'El VIN tiene una prevalidación activa con otros datos. Recupera los datos originales o solicita revisión.'];
+                }
+                if ($reserva['status'] !== 'aprobado' || $reserva['datos_status'] !== 'success') {
+                    return ['error' => 'La respuesta de Secomext para este VIN aún no está confirmada. No se reenviará ni liberará el folio automáticamente. Solicita revisión si persiste.'];
+                }
+                $fotosAprobadas = $reserva['fotos_status'] === 'success' && $reserva['resultado'] === 'aprobado';
+                $fotos = $intento['fotos'] ?? [];
+                if ($fotosAprobadas && !$this->ms01FotosDisponibles($fotos)) {
+                    return ['error' => 'Las fotos ya fueron aprobadas pero sus archivos no están disponibles. Solicita revisión antes de reenviar.'];
+                }
+                return ['id' => (int) $reserva['preval_id'], 'folio' => $reserva['cert_number'],
+                        'reanudado' => true, 'fotos_aprobadas' => $fotosAprobadas,
+                        'fotos' => $fotosAprobadas ? $fotos : []];
+            }
+
+            $prevalId = $this->prevalModel->crearIntento($vin, $placa, $usuario);
+            if (!$prevalId) {
+                return ['error' => 'No se pudo registrar el intento. Intenta nuevamente.'];
+            }
+            $folio = $this->model->reservarCertNumberParaPrevalidacion((int) $prevalId, $vin, $usuario);
+            if (!$folio) {
+                return ['error' => 'No se pudo reservar el folio. Intenta nuevamente.'];
+            }
+            return ['id' => (int) $prevalId, 'folio' => $folio, 'reanudado' => false,
+                    'fotos_aprobadas' => false, 'fotos' => []];
+        } catch (Throwable $e) {
+            error_log('[MS.01.1] Error comprobando o reservando VIN: ' . $e->getMessage());
+            return ['error' => 'No fue posible comprobar la reserva en la base de datos. No se enviaron datos a Secomext.'];
+        } finally {
+            if ($bloqueado) {
+                try {
+                    $this->model->soltarBloqueoVin($vin);
+                } catch (Throwable $e) {
+                    error_log('[MS.01.1] Error liberando candado de conexión.');
+                }
+            }
+        }
+    }
+
+    // El folio no lo elige el navegador; el identificador solo vincula
+    // la pestaña con el intento previamente reservado en esa sesión.
+    private function ms01ComprobarPaso(string $vin, int $prevalId)
+    {
+        $enviado = $_POST['preval_id'] ?? '';
+        $usuario = (int) ($_SESSION['id_usuario'] ?? 0);
+        $intento = $_SESSION['ms01_intentos'][$vin] ?? null;
+        if ($usuario <= 0 || !is_scalar($enviado) || !ctype_digit((string) $enviado) ||
+            (int) $enviado !== $prevalId ||
+            !is_array($intento) || (int) ($intento['usuario'] ?? 0) !== $usuario ||
+            (int) ($intento['id'] ?? 0) !== $prevalId) {
+            return false;
+        }
+        try {
+            $reserva = $this->model->reservaAprobadaDelUsuario($prevalId, $usuario, $vin);
+            if (!$reserva || ($intento['folio'] ?? '') !== $reserva['cert_number']) {
+                return false;
+            }
+            return $reserva;
+        } catch (Throwable $e) {
+            error_log('[MS.01.1] Error comprobando intento y usuario.');
+            return false;
+        }
+    }
+
+    // No liberar un folio tras una respuesta ambigua o error de transporte.
+    // Se mantiene la liberación automática únicamente para el rechazo de
+    // VIN inválido reconocible en las respuestas ReceiveData existentes.
+    private function ms01RechazoDatosReconocido(string $mensaje): bool
+    {
+        return preg_match(
+            '/^(?:\[TEST\]\s+ReceiveData simulado:\s*)?Failure:\s*VIN provided is invalid\.?$/iD',
+            trim($mensaje)
+        ) === 1;
+    }
+
     public function prevalidarDatos()
     {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') {
@@ -64,7 +216,7 @@ class CrearCertificados extends Controller
 
         $id_usuario  = $_SESSION['id_usuario'] ?? 0;
 
-        $vin           = trim($_POST['vin'] ?? '');
+        $vin           = strtoupper(trim($_POST['vin'] ?? ''));
         $license_plate = trim($_POST['placa'] ?? '');
         $odometer      = $_POST['odometro'] ?? 0;
         $test_date     = $_POST['fecha'] ?? '';
@@ -83,41 +235,44 @@ class CrearCertificados extends Controller
         $oxygenSensor  = $toP($_POST['monitor_sensor_c2']            ?? '');
         $overallResult = $toP($_POST['resultado_prueba']             ?? '');
 
-        if (!$vin || strlen($vin) !== 17) {
-            $this->responderJSON('VIN inválido.', 'warning');
+        if ($id_usuario <= 0 || !preg_match('/^[A-Z0-9]{17}$/D', $vin)) {
+            $this->responderJSON('VIN inválido o sesión no válida.', 'warning');
             return;
         }
-
         if (!$test_date) {
             $this->responderJSON('La fecha de prueba es obligatoria.', 'warning');
             return;
         }
-
-        $certExistente = $this->model->vinConCertificadoActivo($vin, $test_date);
-        if ($certExistente) {
-            $this->responderJSON('Ya existe un certificado vigente para este VIN.', 'warning');
+        try {
+            $huella = $this->ms01HuellaFormulario();
+        } catch (Throwable $e) {
+            $this->responderJSON('Datos de formulario no válidos.', 'warning');
+            return;
+        }
+        $inicio = $this->ms01IniciarIntento($vin, $test_date, $license_plate, (int) $id_usuario, $huella);
+        if (isset($inicio['error'])) {
+            $this->responderJSON($inicio['error'], 'warning');
             return;
         }
 
-        $preval_id = $this->prevalModel->crearIntento($vin, $license_plate, $id_usuario);
-        if (!$preval_id) {
-            $this->responderJSON('Error al registrar el intento. Intenta de nuevo.', 'error');
-            return;
-        }
-
+        $preval_id = $inicio['id'];
+        $cert_number = $inicio['folio'];
         $_SESSION['preval_id'] = $preval_id;
+        $_SESSION['preval_cert_number'] = $cert_number;
+        $_SESSION['preval_fotos'] = $inicio['fotos'];
+        $_SESSION['ms01_intentos'][$vin] = [
+            'id' => $preval_id, 'folio' => $cert_number, 'usuario' => (int) $id_usuario,
+            'huella' => $huella, 'fotos' => $inicio['fotos']
+        ];
 
-        // ==========================================
-        // NUEVO: reservar folio real en BD
-        // ==========================================
-        $cert_number = $this->model->reservarCertNumberParaPrevalidacion((int)$preval_id, $vin, (int)$id_usuario);
-        if (!$cert_number) {
-            unset($_SESSION['preval_id']);
-            $this->responderJSON('No fue posible reservar el número de certificado.', 'error');
+        if ($inicio['reanudado']) {
+            $this->responderJSON([
+                'msg' => 'Prevalidación existente recuperada. No se reenviaron datos a Secomext.',
+                'cert_number' => $cert_number, 'preval_id' => $preval_id,
+                'fotos_aprobadas' => $inicio['fotos_aprobadas']
+            ], 'success');
             return;
         }
-
-        $_SESSION['preval_cert_number'] = $cert_number;
 
         $datos = [
             'vin'                                => $vin,
@@ -136,36 +291,51 @@ class CrearCertificados extends Controller
             'longitude'                          => $longitude,
         ];
 
-        $respuesta = $this->secomext->enviarDatos($datos);
-
-        $this->prevalModel->actualizarPasoDatos(
-            $preval_id,
-            $respuesta['success'] ? 'success' : 'failed',
-            $respuesta['respuesta'],
-            $respuesta['success'] ? $cert_number : ''
-        );
-
-        if (!$respuesta['success']) {
-            $this->model->liberarReservaCertificado(
-                $cert_number,
-                (int)$preval_id,
-                'Fallo en prevalidación de datos'
-            );
-
-            unset($_SESSION['preval_id'], $_SESSION['preval_cert_number'], $_SESSION['preval_fotos']);
-
-            $this->responderJSON('Secomext rechazó los datos: ' . $respuesta['respuesta'], 'error');
+        try {
+            $respuesta = $this->secomext->enviarDatos($datos);
+        } catch (Throwable $e) {
+            error_log('[MS.01.1] Error en ReceiveData: ' . $e->getMessage());
+            $this->responderJSON('No se confirmó la respuesta de Secomext. El folio permanece reservado; solicita revisión.', 'warning');
             return;
         }
 
-        // ==========================================
-        // NUEVO: marcar reserva como aprobada
-        // ==========================================
-        $this->model->aprobarReservaCertificado($cert_number, (int)$preval_id);
+        $aprobado = (bool) ($respuesta['success'] ?? false);
+        $mensaje = (string) ($respuesta['respuesta'] ?? '');
+        $guardado = $this->prevalModel->actualizarPasoDatos(
+            $preval_id, $aprobado ? 'success' : 'failed', $mensaje, $aprobado ? $cert_number : ''
+        );
+        if (!$guardado) {
+            $this->responderJSON('No fue posible guardar el resultado de Secomext. La reserva se conserva para revisión.', 'warning');
+            return;
+        }
+        if (!$aprobado) {
+            if (!$this->ms01RechazoDatosReconocido($mensaje)) {
+                $this->responderJSON('Secomext no confirmó la aprobación. El folio permanece reservado para evitar un envío duplicado. Solicita revisión. Detalle: ' . $mensaje, 'warning');
+                return;
+            }
+            if (!$this->model->liberarReservaCertificado($cert_number, (int) $preval_id, 'Rechazo de VIN inválido en ReceiveData')) {
+                $this->responderJSON('Secomext rechazó el VIN, pero no se pudo liberar la reserva. Solicita revisión.', 'warning');
+                return;
+            }
+            unset($_SESSION['ms01_intentos'][$vin], $_SESSION['preval_id'], $_SESSION['preval_cert_number'], $_SESSION['preval_fotos']);
+            $this->responderJSON('Secomext rechazó los datos: ' . $mensaje, 'error');
+            return;
+        }
 
+        try {
+            $marcada = $this->model->aprobarReservaCertificado($cert_number, (int) $preval_id);
+            $reservaVerificada = $marcada && $this->model->reservaAprobadaDelUsuario((int) $preval_id, (int) $id_usuario, $vin);
+        } catch (Throwable $e) {
+            $reservaVerificada = false;
+        }
+        if (!$reservaVerificada) {
+            $this->responderJSON('Los datos se enviaron, pero no se pudo confirmar la reserva local. Solicita revisión.', 'warning');
+            return;
+        }
         $this->responderJSON([
             'msg' => 'Datos prevalidados correctamente.',
-            'cert_number' => $cert_number
+            'cert_number' => $cert_number, 'preval_id' => $preval_id,
+            'fotos_aprobadas' => false
         ], 'success');
     }
 
@@ -185,23 +355,29 @@ class CrearCertificados extends Controller
             return;
         }
 
-        if (!$this->prevalModel->datosFueronAprobados($preval_id)) {
-            $this->responderJSON('Los datos no fueron aprobados. Recarga el formulario.', 'error');
+        $vin = strtoupper(trim($_POST['vin'] ?? ''));
+        $reserva = $this->ms01ComprobarPaso($vin, (int) $preval_id);
+        if (!$reserva) {
+            $this->responderJSON('La pestaña o reserva no corresponde al VIN activo. Recarga y vuelve a prevalidar los datos.', 'warning');
             return;
         }
-
-        // Recuperar el mismo folio reservado
-        $reserva = $this->model->obtenerCertNumberPorPrevalId((int)$preval_id);
-        $cert_number = $reserva['cert_number'] ?? null;
-
-        if (!$cert_number) {
-            $this->responderJSON('Sesión expirada o folio no disponible. Recarga el formulario.', 'error');
+        if (!empty($_SESSION['ms01_intentos'][$vin]['fotos_revision'])) {
+            $this->responderJSON('El envío de fotografías quedó pendiente de revisión. No se reenviará automáticamente.', 'warning');
             return;
         }
-
+        $cert_number = $reserva['cert_number'];
         $_SESSION['preval_cert_number'] = $cert_number;
+        if ($reserva['fotos_status'] === 'success' && $reserva['resultado'] === 'aprobado') {
+            $fotosPrevias = $_SESSION['ms01_intentos'][$vin]['fotos'] ?? [];
+            if (!$this->ms01FotosDisponibles($fotosPrevias)) {
+                $this->responderJSON('Fotos ya aprobadas, pero archivos no disponibles. Solicita revisión.', 'warning');
+                return;
+            }
+            $_SESSION['preval_fotos'] = $fotosPrevias;
+            $this->responderJSON('Las fotos ya fueron aprobadas. No se reenviaron.', 'success');
+            return;
+        }
 
-        $vin      = trim($_POST['vin'] ?? '');
         $archivos = $_FILES['imagenes'] ?? null;
 
         if (!$archivos || !is_array($archivos['tmp_name']) || count($archivos['tmp_name']) !== 8) {
@@ -247,7 +423,14 @@ class CrearCertificados extends Controller
 
         $_SESSION['preval_fotos'] = $fotosRutas;
 
-        $respuesta = $this->secomext->enviarFotos($cert_number, $vin, $fotosRutas);
+        try {
+            $respuesta = $this->secomext->enviarFotos($cert_number, $vin, $fotosRutas);
+        } catch (Throwable $e) {
+            $_SESSION['ms01_intentos'][$vin]['fotos_revision'] = true;
+            error_log('[MS.01.1] Excepción al enviar fotos.');
+            $this->responderJSON('No se confirmó el envío de fotos. La reserva se conserva para revisión.', 'warning');
+            return;
+        }
 
         $success  = (bool)($respuesta['success'] ?? false);
         $mensaje  = trim((string)($respuesta['respuesta'] ?? 'Error desconocido al prevalidar fotos.'));
@@ -264,11 +447,16 @@ class CrearCertificados extends Controller
             str_contains($mensajeL, 'failed to load external entity') ||
             str_contains($mensajeL, 'error fetching http headers');
 
-        $this->prevalModel->actualizarPasoFotos(
+        $resultadoGuardado = $this->prevalModel->actualizarPasoFotos(
             $preval_id,
             $success ? 'success' : 'failed',
             $mensaje
         );
+        if (!$resultadoGuardado) {
+            $_SESSION['ms01_intentos'][$vin]['fotos_revision'] = true;
+            $this->responderJSON('No fue posible guardar el resultado de fotos. La reserva permanece activa; solicita revisión.', 'warning');
+            return;
+        }
 
         if (!$success) {
             // Si fue timeout o error temporal, NO romper el flujo
@@ -280,20 +468,31 @@ class CrearCertificados extends Controller
                 return;
             }
 
-            // Solo si fue rechazo real, aquí sí limpiamos todo
-            $this->model->liberarReservaCertificado(
+            // Solo una respuesta explícita de certificado no encontrado
+            // permite liberar aquí. Las demás deben confirmarse con Secomext.
+            if (!preg_match('/^(?:\[TEST\]\s+SendString simulado:\s*)?Error:\s*certificate not found in database\.?$/iD', trim($mensaje))) {
+                $_SESSION['ms01_intentos'][$vin]['fotos_revision'] = true;
+                $this->responderJSON('Secomext no confirmó las fotos. El folio queda en revisión antes de reintentar. Detalle: ' . $mensaje, 'warning');
+                return;
+            }
+            // Limpiar primero, mientras la reserva sigue activa: otro usuario
+            // nunca debe encontrar un folio reutilizado cuyos archivos se borran.
+            $this->limpiarTemporales($cert_number);
+            if (!$this->model->liberarReservaCertificado(
                 $cert_number,
                 (int)$preval_id,
                 'Fallo real en prevalidación de fotos'
-            );
-
-            $this->limpiarTemporales($cert_number);
-            unset($_SESSION['preval_fotos'], $_SESSION['preval_id'], $_SESSION['preval_cert_number']);
+            )) {
+                $this->responderJSON('No se pudo liberar la reserva. Solicita revisión.', 'warning');
+                return;
+            }
+            unset($_SESSION['ms01_intentos'][$vin], $_SESSION['preval_fotos'], $_SESSION['preval_id'], $_SESSION['preval_cert_number']);
 
             $this->responderJSON('Secomext rechazó las fotos: ' . $mensaje, 'error');
             return;
         }
 
+        $_SESSION['ms01_intentos'][$vin]['fotos'] = $fotosRutas;
         $this->responderJSON('Fotos prevalidadas correctamente.', 'success');
     }
 
@@ -340,7 +539,7 @@ class CrearCertificados extends Controller
             }
 
             $id_usuario    = (int)($_SESSION['id_usuario'] ?? 0);
-            $vin           = trim($_POST['vin'] ?? '');
+            $vin           = strtoupper(trim($_POST['vin'] ?? ''));
             $year          = trim($_POST['year'] ?? '');
             $make          = trim($_POST['marca'] ?? '');
             $model         = trim($_POST['modelo'] ?? '');
@@ -387,9 +586,16 @@ class CrearCertificados extends Controller
                 exit;
             }
 
-            // Recuperar el mismo folio reservado
-            $reserva = $this->model->obtenerCertNumberPorPrevalId((int)$preval_id);
-            $cert_number = $reserva['cert_number'] ?? null;
+            // MS.01.1: verificar la asociación antes de generar PDF o ZIP.
+            $reserva = $this->ms01ComprobarPaso($vin, (int) $preval_id);
+            $intento = $_SESSION['ms01_intentos'][$vin] ?? [];
+            if (!$reserva || $reserva['fotos_status'] !== 'success' ||
+                $reserva['resultado'] !== 'aprobado' ||
+                !hash_equals((string) ($intento['huella'] ?? ''), $this->ms01HuellaFormulario())) {
+                $this->responderJSON('El VIN, datos o pestaña no corresponden a la prevalidación aprobada. Recarga y recupera el intento.', 'warning');
+                return;
+            }
+            $cert_number = $reserva['cert_number'];
 
             if (!$cert_number) {
                 echo json_encode([
@@ -477,6 +683,8 @@ class CrearCertificados extends Controller
                 }
 
                 $fotosRutasRenombradas[$campo] = $rutaNueva;
+                $_SESSION['preval_fotos'][$campo] = $rutaNueva;
+                $_SESSION['ms01_intentos'][$vin]['fotos'][$campo] = $rutaNueva;
             }
             $fotosRutas = $fotosRutasRenombradas;
 
@@ -623,7 +831,7 @@ class CrearCertificados extends Controller
 
             $_SESSION['preval_cert_number'] = $cert_number;
 
-            unset($_SESSION['preval_id'], $_SESSION['preval_fotos']);
+            unset($_SESSION['ms01_intentos'][$vin], $_SESSION['preval_id'], $_SESSION['preval_fotos']);
 
             // OJO:
             // limpiarTemporales($cert_number) solo debe borrar QR/SVG/barcodes/fotos temp,
@@ -1737,7 +1945,9 @@ class CrearCertificados extends Controller
 
     private function responderJSON($mensaje, $icono)
     {
-        echo json_encode(['msg' => $mensaje, 'icono' => $icono], JSON_UNESCAPED_UNICODE);
+        $payload = is_array($mensaje) ? $mensaje : ['msg' => $mensaje];
+        $payload['icono'] = $icono;
+        echo json_encode($payload, JSON_UNESCAPED_UNICODE);
         exit;
     }
     public function obtenerSiguienteCertNumber()
@@ -1745,9 +1955,10 @@ class CrearCertificados extends Controller
         // SOLO visual / preliminar
         $cert_number = $this->model->obtenerCertNumberPreliminar();
 
-        // Se guarda en sesión solo para el flujo de prevalidación visual,
-        // pero NO será el número definitivo al crear.
-        $_SESSION['preval_cert_number'] = $cert_number;
+        // Solo visual: no cambiar un folio ligado a una prevalidación activa.
+        if (empty($_SESSION['preval_id'])) {
+            $_SESSION['preval_cert_number'] = $cert_number;
+        }
 
         echo json_encode(['cert_number' => $cert_number], JSON_UNESCAPED_UNICODE);
         exit;

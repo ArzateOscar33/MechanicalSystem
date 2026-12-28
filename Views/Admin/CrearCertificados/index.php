@@ -311,7 +311,7 @@
 </html>
 
 
-<script src="<?php echo BASE_URL; ?>assets/js/modulos/crearcertificados.js"></script>
+<script src="<?php echo BASE_URL; ?>assets/js/modulos/crearcertificados.js?v=MS01.1"></script>
 <!--
 <script src="<? //php echo BASE_URL; 
                 ?>assets/js/modulos/prevalidarDatos.js"></script> -->
